@@ -22,6 +22,90 @@ export const STAGES = {
   'stage-13': '第十三幕', 'stage-14': '第十四幕'
 };
 
+export const CHAPTER_STAGE = {
+  arad: 'stage-01', vanes: 'stage-02', celestial: 'stage-03', 'time-gate': 'stage-04',
+  anton: 'stage-05', luke: 'stage-06', pandemonium: 'stage-07', 'demon-war': 'stage-08',
+  'fiend-hunt': 'stage-09', 'dark-legion': 'stage-10', 'new-journey': 'stage-11',
+  'celestial-war': 'stage-12', seon: 'stage-13', 'gravity-vortex': 'stage-14'
+};
+
+export const STORY_OPTIONS = Object.keys(CHAPTERS).map((ch) => ({
+  chapter: ch,
+  stage: CHAPTER_STAGE[ch],
+  label: `${STAGES[CHAPTER_STAGE[ch]]} · ${CHAPTERS[ch]}`
+}));
+
+const PLOT_ENABLED_KEY = 'dnf-story-plot-enabled';
+
+export function isPlotEnabled() {
+  try {
+    const win = hostWin() || window;
+    return win.localStorage.getItem(PLOT_ENABLED_KEY) !== '0';
+  } catch (_) {
+    return true;
+  }
+}
+
+export function setPlotEnabledStorage(enabled) {
+  try {
+    const win = hostWin() || window;
+    win.localStorage.setItem(PLOT_ENABLED_KEY, enabled ? '1' : '0');
+  } catch (_) {}
+}
+
+export function emitWorldbookSync(enabled, stage) {
+  setPlotEnabledStorage(enabled);
+  try {
+    const w = hostWin();
+    const es = w?.SillyTavern?.getContext?.()?.eventSource;
+    if (es && typeof es.emit === 'function') {
+      es.emit('dnf-story-sync-wb', { enabled: !!enabled, stage: stage || 'stage-01' });
+    }
+  } catch (_) {}
+  try {
+    if (typeof window.eventEmit === 'function') {
+      window.eventEmit('dnf-story-sync-wb', { enabled: !!enabled, stage: stage || 'stage-01' });
+    }
+  } catch (_) {}
+}
+
+export async function applyStoryState(enabled, chapter) {
+  const ch = CHAPTER_STAGE[chapter] ? chapter : 'arad';
+  const st = CHAPTER_STAGE[ch];
+  setPlotEnabledStorage(enabled);
+
+  if (!enabled) {
+    emitWorldbookSync(false, st);
+    return { ok: true, msg: '已暂停主线剧情，已通知关闭全部 [剧情] 世界书条目' };
+  }
+
+  const M = mvuApi();
+  if (!M || typeof M.getMvuData !== 'function' || typeof M.setMvuVariable !== 'function' || typeof M.replaceMvuData !== 'function') {
+    emitWorldbookSync(true, st);
+    return { ok: false, msg: 'MVU 接口未就绪，仅更新了本地开关状态' };
+  }
+  const floor = stateFloor();
+  const targetFloor = floor >= 0 ? floor : curFloor();
+  try {
+    const data = M.getMvuData({ type: 'message', message_id: targetFloor });
+    if (!data || !data.stat_data || !data.stat_data.dnf || !data.stat_data.dnf.world) {
+      return { ok: false, msg: '当前楼层暂无可写的世界状态' };
+    }
+    await M.setMvuVariable(data, 'dnf.world.chapter_id', ch, { reason: '切换主线章节' });
+    await M.setMvuVariable(data, 'dnf.world.main_story_stage', st, { reason: '切换主线幕次' });
+    await M.replaceMvuData(data, { type: 'message', message_id: targetFloor });
+    try {
+      if (typeof window.eventEmit === 'function') {
+        window.eventEmit('mag_variable_update_ended', data);
+      }
+    } catch (_) {}
+    emitWorldbookSync(true, st);
+    return { ok: true, msg: `已切换至 ${STAGES[st]} · ${CHAPTERS[ch]}，并开启对应世界书条目` };
+  } catch (e) {
+    return { ok: false, msg: '切换失败：' + (e && e.message ? e.message : e) };
+  }
+}
+
 export const REGIONS = {
   'hendermyer-ruins': '赫顿玛尔废墟',
   'silver-village': '银色村庄',

@@ -4,12 +4,13 @@ import {
   Clock, MapPin, RefreshCw, Sun, Moon, ChevronDown, ChevronUp,
   User, Swords, Backpack, Users, ScrollText, Shield,
   Heart, Droplets, Star, Zap, Sparkles, Compass, Gem, FlaskConical,
-  CircleDot, ArrowLeft, Activity, Coins, Flame, Crosshair
+  CircleDot, ArrowLeft, Activity, Coins, Flame, Crosshair, BookOpen
 } from 'lucide-vue-next';
 import {
-  CHAPTERS, STAGES, CATEGORIES, QSTAT, SETTLED_SET, TIER_LV, MASTERY_CODE,
+  CHAPTERS, STAGES, CHAPTER_STAGE, STORY_OPTIONS, CATEGORIES, QSTAT, SETTLED_SET, TIER_LV, MASTERY_CODE,
   num, txt, pad2, pct, expNeed, rarityClass, stageOf, stageClass, regionName,
-  isDead, timeInfo, dictEntries, hostWin, readDnfState, deleteMvuRecord
+  isDead, timeInfo, dictEntries, hostWin, readDnfState, deleteMvuRecord,
+  isPlotEnabled, applyStoryState
 } from './mvu.js';
 
 const OPEN_KEY = 'dnf-hud-open';
@@ -31,6 +32,33 @@ const toast = ref('');
 let toastTimer = null;
 const busy = ref(false);
 
+// Integrated story progress control state
+const storyDrawerOpen = ref(false);
+const plotEnabled = ref(true);
+const selectedChapter = ref('arad');
+const storySaving = ref(false);
+
+function toggleStoryDrawer() {
+  storyDrawerOpen.value = !storyDrawerOpen.value;
+  if (storyDrawerOpen.value) {
+    plotEnabled.value = isPlotEnabled();
+    const ch = world.value.chapter_id;
+    selectedChapter.value = CHAPTER_STAGE[ch] ? ch : 'arad';
+  }
+}
+
+async function saveStorySettings() {
+  if (storySaving.value) return;
+  storySaving.value = true;
+  const res = await applyStoryState(plotEnabled.value, selectedChapter.value);
+  storySaving.value = false;
+  showToast(res.msg);
+  if (res.ok) {
+    refresh();
+    storyDrawerOpen.value = false;
+  }
+}
+
 function showToast(msg) {
   toast.value = msg;
   if (toastTimer) clearTimeout(toastTimer);
@@ -41,6 +69,11 @@ function refresh() {
   const res = readDnfState();
   state.value = res.data;
   isDemo.value = res.isDemo;
+  plotEnabled.value = isPlotEnabled();
+  const ch = state.value?.world?.chapter_id;
+  if (ch && CHAPTER_STAGE[ch] && !storyDrawerOpen.value) {
+    selectedChapter.value = ch;
+  }
   if (openItemId.value && !state.value?.inventory?.[openItemId.value]) openItemId.value = null;
   if (openNpcId.value && !state.value?.relations?.[openNpcId.value]) openNpcId.value = null;
   if (openQuestId.value && !state.value?.quests?.[openQuestId.value]) openQuestId.value = null;
@@ -231,6 +264,9 @@ onUnmounted(() => {
         </div>
 
         <div class="dnf-top-actions">
+          <button type="button" class="dnf-icon-btn" :class="{ 'dnf-story-btn-active': storyDrawerOpen }" title="主线剧情控制（开启/暂停与章节切换）" @click="toggleStoryDrawer">
+            <BookOpen />
+          </button>
           <button type="button" class="dnf-icon-btn" :title="theme === 'parchment' ? '切换暗钢金主题' : '切换暖羊皮纸主题'" @click="toggleTheme">
             <Moon v-if="theme === 'parchment'" />
             <Sun v-else />
@@ -244,6 +280,23 @@ onUnmounted(() => {
             <span>{{ isOpen ? '收起' : '展开详情' }}</span>
           </button>
         </div>
+      </div>
+
+      <!-- Integrated Story Control Drawer -->
+      <div v-if="storyDrawerOpen" class="dnf-story-drawer">
+        <div class="dnf-story-ctrl-group">
+          <label class="dnf-switch-wrap">
+            <input type="checkbox" v-model="plotEnabled" />
+            <span class="dnf-switch-track"></span>
+            <span>{{ plotEnabled ? '主线：开启' : '主线：暂停（自由探索）' }}</span>
+          </label>
+          <select class="dnf-story-select" v-model="selectedChapter" :disabled="!plotEnabled">
+            <option v-for="opt in STORY_OPTIONS" :key="opt.chapter" :value="opt.chapter">{{ opt.label }}</option>
+          </select>
+        </div>
+        <button type="button" class="dnf-story-apply" :disabled="storySaving" @click="saveStorySettings">
+          {{ storySaving ? '应用中…' : '应用并同步世界书' }}
+        </button>
       </div>
 
       <!-- Expanded Tabs & Content -->
@@ -281,7 +334,11 @@ onUnmounted(() => {
                     </div>
                   </div>
                   <div class="dnf-hero-foot">
-                    <span>主线 <b>{{ CHAPTERS[world.chapter_id] || '阿拉德' }} · {{ STAGES[world.main_story_stage] || '第一幕' }}</b></span>
+                    <button type="button" class="dnf-hero-story-btn" title="点击切换主线剧情或暂停" @click="toggleStoryDrawer">
+                      <BookOpen style="width:12px;height:12px;color:var(--accent)" />
+                      <span v-if="plotEnabled">主线 <b>{{ CHAPTERS[world.chapter_id] || '阿拉德' }} · {{ STAGES[world.main_story_stage] || '第一幕' }}</b></span>
+                      <span v-else>主线 <b style="color:var(--dim)">已暂停（自由探索）</b></span>
+                    </button>
                     <span style="display:inline-flex;align-items:center;gap:4px">
                       <Coins style="width:13px;height:13px;color:var(--accent)" />
                       <b>{{ num(player.gold) }} Z</b>
