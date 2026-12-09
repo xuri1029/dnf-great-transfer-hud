@@ -2,7 +2,8 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import {
   ScrollText, User, Swords, Backpack, MapPin, Sun, Moon,
-  Check, Plus, Trash2, Sparkles, BookOpen, Send, Copy, RefreshCw, Shield
+  Check, Plus, Trash2, Sparkles, BookOpen, Send, Copy, RefreshCw,
+  Shield, ChevronDown, ChevronRight, Compass
 } from 'lucide-vue-next';
 import {
   STORY_OPTIONS, CHAPTER_STAGE, STAGES, CHAPTERS,
@@ -16,26 +17,53 @@ import {
 
 const THEME_KEY = 'dnf-hud-theme';
 const theme = ref('parchment');
-const step = ref(1);
+const tab = ref('char'); // char | gear | launch
+const showPresetsGuide = ref(false);
+const showCustomSkillBox = ref(false);
+const showCustomCondBox = ref(false);
+
 const submitting = ref(false);
 const statusMsg = ref('');
-const statusKind = ref('info'); // info | ok | err
+const statusKind = ref('info');
 const fallbackPrompt = ref('');
 
+// 后面三条预设文字开场白导览
+const PRESET_OPENINGS = [
+  {
+    swipeIdx: 1,
+    tag: '开场二 · 正统主线',
+    title: '银色村庄 · 摩根工坊',
+    desc: '借宿银色村庄的过客，撞见暗黑城首席炼金术师摩根焦急重金悬赏，寻找深入亚诺法森林采药三天未归的赛丽亚。'
+  },
+  {
+    swipeIdx: 2,
+    tag: '开场三 · 底层老手',
+    title: '冒险者协会 · 委托板前',
+    desc: '在阿拉德摸爬滚打已久的自由雇佣兵，挤在委托板前接单讨生活，最顶上一张报酬留空的神秘委托引来众人围观。'
+  },
+  {
+    swipeIdx: 3,
+    tag: '开场四 · 异界穿越',
+    title: '天裂废墟 · 现代穿越者',
+    desc: '揣着断网黑屏的手机骤然坠入大转移后的坍塌废墟，耳边是村民惊慌喊出的「格兰之森」「使徒」，在指引下迈向银色村庄。'
+  }
+];
+
 const form = reactive({
-  // Step 1: Identity
+  // Tab 1: Identity & Class & 6 Stats
   name: '未命名冒险者',
-  gender: '男',
+  genderPreset: '男',
+  genderCustom: '',
   age: 20,
-  identity: '自由冒险者',
-  subclass_id: 'undecided',
-  subclass_name: '',
+  originPreset: '自由冒险者',
+  originCustom: '',
+  subclassPreset: 'undecided',
+  subclassCustom: '',
   appearance: '',
 
-  // Step 2: Class & 6 Stats
-  lineageIdx: 1, // default 鬼剑士
-  class_id: 'slayer',
-  class_name: '鬼剑士',
+  lineageIdx: 1,
+  jobPreset: 'slayer',
+  customClassName: '',
   level: 1,
   bias: 'phys',
   stat_str: 30,
@@ -48,12 +76,15 @@ const form = reactive({
   max_mp: 150,
   gold: 80,
 
-  // Step 3: Native Equipment, Supplies, Skills, Conditions
+  // Tab 2: Armory, Supplies, Skills & Conditions
   hasWeapon: true,
+  weaponPresetId: NATIVE_WEAPONS[0].id,
   weapon: { ...NATIVE_WEAPONS[0], condition: '完好' },
   hasArmor: true,
+  armorPresetId: NATIVE_ARMORS[0].id,
   armor: { ...NATIVE_ARMORS[0], condition: '完好' },
   selectedSupplies: ['itm-pot-hp', 'itm-misc-ration'],
+  skillPickIdx: '',
   skills: [
     { name: '上挑', mastery: '熟练', source: '基础剑术', note: '沉肩挑斩打断敌方攻势，起手快但收势留隙。' }
   ],
@@ -61,12 +92,12 @@ const form = reactive({
   conditions: [],
   newCond: { name: '', kind: '异常', note: '' },
 
-  // Step 4: Location, Plot, Opening
-  location_id: 'silver-village',
-  location_name: '银色村庄',
+  // Tab 3: Launch
+  regionPresetId: 'silver-village',
+  customRegionName: '',
+  weather: '晴',
   plotEnabled: true,
   chapter_id: 'arad',
-  weather: '晴',
   openingNote: ''
 });
 
@@ -75,6 +106,26 @@ const CONDITIONS_OPT = ['完好', '磨损', '受损'];
 const MASTERIES = ['初窥', '熟练', '精通', '登峰'];
 
 const currentLineage = computed(() => JOB_LINEAGES[form.lineageIdx] || JOB_LINEAGES[0]);
+
+const effectiveGender = computed(() => (form.genderPreset === '__custom__' ? form.genderCustom.trim() || '未定' : form.genderPreset));
+const effectiveIdentity = computed(() => (form.originPreset === '__custom__' ? form.originCustom.trim() || '自由冒险者' : form.originPreset));
+const effectiveSubclass = computed(() => {
+  if (form.subclassPreset === '__custom__') return { id: 'custom', name: form.subclassCustom.trim() };
+  const f = SUBCLASS_PRESETS.find(x => x.id === form.subclassPreset);
+  return f || { id: 'undecided', name: '' };
+});
+const effectiveClass = computed(() => {
+  if (form.customClassName.trim()) return { id: 'custom', name: form.customClassName.trim() };
+  const j = currentLineage.value.jobs.find(x => x.id === form.jobPreset);
+  return j || { id: 'undecided', name: '见习冒险者' };
+});
+const effectiveRegion = computed(() => {
+  if (form.regionPresetId === '__custom__') {
+    return { id: 'custom-loc', name: form.customRegionName.trim() || '银色村庄' };
+  }
+  const r = REGION_PRESETS.find(x => x.id === form.regionPresetId);
+  return r || { id: 'silver-village', name: '银色村庄' };
+});
 
 function toggleTheme() {
   theme.value = theme.value === 'parchment' ? 'dark' : 'parchment';
@@ -99,39 +150,39 @@ function syncHpMpFromStats() {
   form.max_mp = Math.max(50, 150 + (lv - 1) * 75 + (Number(form.stat_spr) - 30) * 5);
 }
 
-function selectLineage(idx) {
-  form.lineageIdx = idx;
-  const lin = JOB_LINEAGES[idx];
+function onLineageChange() {
+  const lin = currentLineage.value;
   if (!lin) return;
   form.bias = lin.bias || 'balanced';
-  if (lin.jobs && lin.jobs[0]) {
-    form.class_id = lin.jobs[0].id;
-    form.class_name = lin.jobs[0].name;
-  }
+  if (lin.jobs && lin.jobs[0]) form.jobPreset = lin.jobs[0].id;
+  form.customClassName = '';
   recalcStats();
 }
 
-function selectJob(job) {
-  form.class_id = job.id;
-  form.class_name = job.name;
-  if (job.bias) form.bias = job.bias;
+function onJobChange() {
+  const j = currentLineage.value.jobs.find(x => x.id === form.jobPreset);
+  if (j && j.bias) form.bias = j.bias;
   else form.bias = currentLineage.value.bias || 'balanced';
+  form.customClassName = '';
   recalcStats();
 }
 
-function selectSubclass(sc) {
-  form.subclass_id = sc.id;
-  form.subclass_name = sc.name;
+function onWeaponPresetChange() {
+  if (form.weaponPresetId === '__custom__') {
+    form.weapon = { id: 'custom-wpn', name: '', rarity: '普通', condition: '完好', desc: '' };
+    return;
+  }
+  const w = NATIVE_WEAPONS.find(x => x.id === form.weaponPresetId);
+  if (w) form.weapon = { ...w, condition: '完好' };
 }
 
-function pickWeapon(w) {
-  form.hasWeapon = true;
-  form.weapon = { ...w, condition: '完好' };
-}
-
-function pickArmor(a) {
-  form.hasArmor = true;
-  form.armor = { ...a, condition: '完好' };
+function onArmorPresetChange() {
+  if (form.armorPresetId === '__custom__') {
+    form.armor = { id: 'custom-arm', name: '', rarity: '普通', condition: '完好', desc: '' };
+    return;
+  }
+  const a = NATIVE_ARMORS.find(x => x.id === form.armorPresetId);
+  if (a) form.armor = { ...a, condition: '完好' };
 }
 
 function toggleSupply(id) {
@@ -140,20 +191,19 @@ function toggleSupply(id) {
   else form.selectedSupplies.push(id);
 }
 
-function addPresetSkill(sk) {
-  if (form.skills.length >= 4) {
-    statusKind.value = 'err';
-    statusMsg.value = '开局技艺最多记录 4 项，保持轻装上阵。';
-    return;
-  }
+function addPickedSkill() {
+  const idx = Number(form.skillPickIdx);
+  if (!Number.isInteger(idx) || idx < 0) return;
+  const sk = currentLineage.value.skills[idx];
+  form.skillPickIdx = '';
+  if (!sk || form.skills.length >= 4) return;
   if (form.skills.some(x => x.name === sk.name)) return;
   form.skills.push({ ...sk });
 }
 
 function addCustomSkill() {
   const nm = form.newSkill.name.trim();
-  if (!nm) return;
-  if (form.skills.length >= 4) return;
+  if (!nm || form.skills.length >= 4) return;
   form.skills.push({
     name: nm,
     mastery: form.newSkill.mastery || '初窥',
@@ -163,11 +213,10 @@ function addCustomSkill() {
   form.newSkill.name = '';
   form.newSkill.source = '';
   form.newSkill.note = '';
+  showCustomSkillBox.value = false;
 }
 
-function removeSkill(i) {
-  form.skills.splice(i, 1);
-}
+function removeSkill(i) { form.skills.splice(i, 1); }
 
 function togglePresetCondition(c) {
   const idx = form.conditions.findIndex(x => x.name === c.name);
@@ -185,11 +234,21 @@ function addCustomCondition() {
   });
   form.newCond.name = '';
   form.newCond.note = '';
+  showCustomCondBox.value = false;
 }
 
-function pickRegion(r) {
-  form.location_id = r.id;
-  form.location_name = r.name;
+async function jumpToGreeting(swipeIdx, title) {
+  try {
+    const ts = typeof window.triggerSlash === 'function'
+      ? window.triggerSlash
+      : (hostWin() && typeof hostWin().triggerSlash === 'function' ? hostWin().triggerSlash : null);
+    if (ts) {
+      await ts(`/swipes ${swipeIdx}`);
+      return;
+    }
+  } catch (_) {}
+  statusKind.value = 'info';
+  statusMsg.value = `请点击消息右侧的切换箭头，翻至「${title}」（第 ${swipeIdx + 1} 页开场白）。`;
 }
 
 function buildDnfPayload() {
@@ -198,9 +257,8 @@ function buildDnfPayload() {
   const inventory = {};
 
   if (form.hasWeapon && form.weapon.name.trim()) {
-    const wid = 'itm-start-weapon';
-    inventory[wid] = {
-      item_id: wid,
+    inventory['itm-start-weapon'] = {
+      item_id: 'itm-start-weapon',
       name: form.weapon.name.trim(),
       category: 'weapon',
       quantity: 1,
@@ -212,9 +270,8 @@ function buildDnfPayload() {
     };
   }
   if (form.hasArmor && form.armor.name.trim()) {
-    const aid = 'itm-start-armor';
-    inventory[aid] = {
-      item_id: aid,
+    inventory['itm-start-armor'] = {
+      item_id: 'itm-start-armor',
       name: form.armor.name.trim(),
       category: 'armor',
       quantity: 1,
@@ -244,40 +301,26 @@ function buildDnfPayload() {
   const skills = {};
   form.skills.forEach((sk, idx) => {
     const id = 'skl-init-' + (idx + 1);
-    skills[id] = {
-      skill_id: id,
-      name: sk.name,
-      mastery: sk.mastery || '初窥',
-      source: sk.source || '',
-      note: sk.note || ''
-    };
+    skills[id] = { skill_id: id, name: sk.name, mastery: sk.mastery || '初窥', source: sk.source || '', note: sk.note || '' };
   });
 
   const conditions = {};
   form.conditions.forEach((c, idx) => {
     const id = 'cnd-init-' + (idx + 1);
-    conditions[id] = {
-      cond_id: id,
-      name: c.name,
-      kind: c.kind || '异常',
-      note: c.note || ''
-    };
+    conditions[id] = { cond_id: id, name: c.name, kind: c.kind || '异常', note: c.note || '' };
   });
-
-  const matchedRegion = REGION_PRESETS.find(r => r.name === form.location_name.trim());
-  const locId = matchedRegion ? matchedRegion.id : (form.location_id || 'custom-loc');
 
   return {
     player: {
       id: 'player',
       name: form.name.trim() || '未命名冒险者',
-      gender: form.gender.trim() || '未定',
+      gender: effectiveGender.value,
       age: Number(form.age) || 20,
-      identity: form.identity.trim() || '自由冒险者',
-      class_id: form.class_id || 'custom',
-      class_name: form.class_name.trim() || '未定',
-      subclass_id: form.subclass_name.trim() ? (form.subclass_id || 'custom') : 'undecided',
-      subclass_name: form.subclass_name.trim(),
+      identity: effectiveIdentity.value,
+      class_id: effectiveClass.value.id,
+      class_name: effectiveClass.value.name,
+      subclass_id: effectiveSubclass.value.id,
+      subclass_name: effectiveSubclass.value.name,
       level: lv,
       experience: 0,
       hp: form.max_hp,
@@ -291,8 +334,8 @@ function buildDnfPayload() {
       stat_spr: Math.max(1, Math.round(Number(form.stat_spr) || 30)),
       stat_agi: Math.max(1, Math.round(Number(form.stat_agi) || 30)),
       stat_luk: Math.max(1, Math.round(Number(form.stat_luk) || 30)),
-      location_id: locId,
-      location_name: form.location_name.trim() || '银色村庄'
+      location_id: effectiveRegion.value.id,
+      location_name: effectiveRegion.value.name
     },
     world: {
       id: 'world',
@@ -326,7 +369,7 @@ function buildOpeningPrompt(dnf) {
   const sk = Object.values(dnf.skills).map(x => `${x.name}〔${x.mastery}〕`).join('、') || '无';
   const cd = Object.values(dnf.conditions).map(x => `${x.name}（${x.note}）`).join('；') || '身心如常';
 
-  const lines = [
+  return [
     `【启程登记完成 · 开启第一回合】`,
     `角色：${p.name}（${p.gender}，${p.age}岁）｜出身身份：${p.identity}`,
     `职业：${p.class_name}${p.subclass_name ? ` / 副职业：${p.subclass_name}` : ''}（Lv.${p.level}）`,
@@ -334,8 +377,7 @@ function buildOpeningPrompt(dnf) {
     `起始地点：${p.location_name}｜天气：${dnf.world.weather}｜剧情模式：${stageLabel}`,
     `随身佩带：${eq}｜已掌握技艺：${sk}｜当前状态：${cd}`,
     form.openingNote.trim() ? `开局情境：${form.openingNote.trim()}` : `请以${p.location_name}的清晨为起点，结合以上人物身份、佩带与当前局势，自然展开第一幕沉浸式开篇。`
-  ].filter(Boolean);
-  return lines.join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 async function launchAdventure() {
@@ -348,7 +390,6 @@ async function launchAdventure() {
   const promptText = buildOpeningPrompt(dnf);
   fallbackPrompt.value = promptText;
 
-  // 1. Write initial MVU state into current floor
   let mvuSaved = false;
   try {
     const M = mvuApi();
@@ -363,14 +404,10 @@ async function launchAdventure() {
       try { if (typeof window.eventEmit === 'function') window.eventEmit('mag_variable_update_ended', existing); } catch (_) {}
       mvuSaved = true;
     }
-  } catch (e) {
-    console.warn('[万途·启程] MVU 写入异常:', e);
-  }
+  } catch (_) {}
 
-  // 2. Sync plot worldbook switch
   emitWorldbookSync(form.plotEnabled, dnf.world.main_story_stage);
 
-  // 3. Trigger SillyTavern send via Tavern Helper triggerSlash
   let sent = false;
   try {
     const ts = typeof window.triggerSlash === 'function'
@@ -380,19 +417,15 @@ async function launchAdventure() {
       await ts(`/send ${promptText} |/trigger`);
       sent = true;
     }
-  } catch (e) {
-    console.warn('[万途·启程] triggerSlash 异常:', e);
-  }
+  } catch (_) {}
 
   submitting.value = false;
   if (sent) {
     statusKind.value = 'ok';
-    statusMsg.value = mvuSaved
-      ? '档案已落盘并同步世界书，正在唤醒首回合剧情…'
-      : '已发送开局指令（MVU 将随首回合自动同步）…';
+    statusMsg.value = mvuSaved ? '档案已落盘并同步世界书，正在唤醒首回合剧情…' : '已发送开局指令…';
   } else {
     statusKind.value = 'ok';
-    statusMsg.value = (mvuSaved ? 'MVU 档案与世界书已写入完成！' : '角色设定已生成！') + ' 请点击下方按钮复制开局档案，粘贴到输入框发送即可启程。';
+    statusMsg.value = (mvuSaved ? 'MVU 档案与世界书已写入！' : '角色设定已生成！') + ' 请点下方按钮复制后发送。';
   }
 }
 
@@ -400,10 +433,10 @@ async function copyPrompt() {
   try {
     await navigator.clipboard.writeText(fallbackPrompt.value);
     statusKind.value = 'ok';
-    statusMsg.value = '已复制到剪贴板，直接粘贴至酒馆输入框发送即可！';
+    statusMsg.value = '已复制到剪贴板，粘贴至输入框发送即可！';
   } catch (_) {
     statusKind.value = 'err';
-    statusMsg.value = '浏览器限制自动复制，请手动全选下方文本框复制。';
+    statusMsg.value = '请手动全选下方文本框复制。';
   }
 }
 
@@ -412,7 +445,6 @@ onMounted(() => {
     const savedTheme = window.localStorage.getItem(THEME_KEY);
     if (savedTheme === 'dark' || savedTheme === 'parchment') theme.value = savedTheme;
   } catch (_) {}
-  // Read Persona username from host SillyTavern if available
   try {
     const ctx = hostWin()?.SillyTavern?.getContext?.();
     if (ctx) {
@@ -426,16 +458,22 @@ onMounted(() => {
 <template>
   <div class="dnf-shell" :data-theme="theme">
     <div class="dnf-frame">
-      <!-- Header: DNF Guild Registry Masthead -->
+      <!-- Compact Header -->
       <div class="dnf-topbar">
         <div class="dnf-top-left">
           <div style="display:flex;align-items:center;gap:8px">
-            <ScrollText style="width:18px;height:18px;color:var(--accent)" />
-            <b style="font-size:15px;letter-spacing:.05em">创新世纪 · 冒险者行会启程名录</b>
+            <ScrollText style="width:17px;height:17px;color:var(--accent)" />
+            <b style="font-size:14.5px;letter-spacing:.04em">DNF《大转移后：万途》· 启程登记簿</b>
           </div>
-          <div style="font-size:11.5px;color:var(--dim)">所有预设均支持自由改写——确认盖章后自动写入 MVU 档案并开启首回合</div>
+          <div style="font-size:11px;color:var(--dim)">可自由捏人直入阿拉德，或展开下方导览切换至 3 套预设剧情开场</div>
         </div>
         <div class="dnf-top-actions">
+          <button type="button" class="dnf-toggle-btn" @click="showPresetsGuide = !showPresetsGuide">
+            <Compass style="width:13px;height:13px;color:var(--accent)" />
+            <span>预设开场 (3)</span>
+            <ChevronDown v-if="!showPresetsGuide" style="width:13px;height:13px" />
+            <ChevronRight v-else style="width:13px;height:13px;transform:rotate(90deg)" />
+          </button>
           <button type="button" class="dnf-icon-btn" :title="theme === 'parchment' ? '切换暗钢金' : '切换暖羊皮纸'" @click="toggleTheme">
             <Moon v-if="theme === 'parchment'" />
             <Sun v-else />
@@ -443,266 +481,379 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 4-Step Guild Ribbon -->
+      <!-- Accordion: Guide to the 3 Classic Preset Openings -->
+      <div v-if="showPresetsGuide" class="cs-guide-drawer">
+        <div class="cs-guide-grid">
+          <div v-for="op in PRESET_OPENINGS" :key="op.swipeIdx" class="cs-guide-card">
+            <div class="cs-guide-head">
+              <span class="dnf-pill-tag">{{ op.tag }}</span>
+              <button type="button" class="cs-jump-btn" @click="jumpToGreeting(op.swipeIdx, op.title)">切换此开场 →</button>
+            </div>
+            <b class="cs-guide-title">{{ op.title }}</b>
+            <p class="cs-guide-desc">{{ op.desc }}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Clean 3-Tab Switcher (Compact, Non-Rigid) -->
       <div class="dnf-tabs">
-        <button type="button" class="dnf-tab" :class="{ active: step === 1 }" @click="step = 1"><User /><span>① 身份立契</span></button>
-        <button type="button" class="dnf-tab" :class="{ active: step === 2 }" @click="step = 2"><Swords /><span>② 职业与六维</span></button>
-        <button type="button" class="dnf-tab" :class="{ active: step === 3 }" @click="step = 3"><Backpack /><span>③ 器物与技艺</span></button>
-        <button type="button" class="dnf-tab" :class="{ active: step === 4 }" @click="step = 4"><MapPin /><span>④ 启程落脚</span></button>
+        <button type="button" class="dnf-tab" :class="{ active: tab === 'char' }" @click="tab = 'char'"><User /><span>角色与职业</span></button>
+        <button type="button" class="dnf-tab" :class="{ active: tab === 'gear' }" @click="tab = 'gear'"><Backpack /><span>原生器物与技艺</span></button>
+        <button type="button" class="dnf-tab" :class="{ active: tab === 'launch' }" @click="tab = 'launch'"><MapPin /><span>落脚点与启程</span></button>
       </div>
 
       <div class="dnf-body">
-        <!-- STEP 1: Identity -->
-        <div v-if="step === 1" class="cs-stack">
-          <div class="dnf-card cs-grid-3">
-            <label class="cs-field">
-              <span>姓名 / 称呼</span>
-              <input v-model="form.name" class="cs-input" placeholder="输入角色名" />
-            </label>
-            <label class="cs-field">
-              <span>性别（可手填）</span>
-              <div class="cs-inline">
-                <button type="button" class="cs-chip" :class="{ on: form.gender === '男' }" @click="form.gender = '男'">男</button>
-                <button type="button" class="cs-chip" :class="{ on: form.gender === '女' }" @click="form.gender = '女'">女</button>
-                <input v-model="form.gender" class="cs-input" style="flex:1;min-width:60px" placeholder="自定" />
-              </div>
-            </label>
-            <label class="cs-field">
-              <span>年龄</span>
-              <input v-model.number="form.age" type="number" min="1" max="999" class="cs-input" />
-            </label>
-          </div>
+        <!-- TAB 1: Character + Class + 6 Stats (Balanced 2-Column Dashboard, NO Long Empty Bars) -->
+        <div v-if="tab === 'char'" class="cs-2col">
+          <!-- Left: Identity Card -->
+          <div class="dnf-card cs-col-stack">
+            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><User />身份档案</span></div>
 
-          <div class="dnf-card">
-            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><User />出身与身份（点选或自由改写）</span></div>
-            <div class="cs-chips" style="margin-bottom:8px">
-              <button v-for="o in ORIGIN_PRESETS" :key="o" type="button" class="cs-chip" :class="{ on: form.identity === o }" @click="form.identity = o">{{ o }}</button>
-            </div>
-            <input v-model="form.identity" class="cs-input" placeholder="自由输入任意身份，如：没落贝尔玛尔贵族、G.S.D 记名弟子…" />
-          </div>
-
-          <div class="dnf-card cs-grid-2">
-            <div class="cs-field">
-              <span>副职业（选填，可自填）</span>
-              <div class="cs-chips" style="margin-bottom:6px">
-                <button v-for="sc in SUBCLASS_PRESETS" :key="sc.id" type="button" class="cs-chip" :class="{ on: form.subclass_name === sc.name }" @click="selectSubclass(sc)">{{ sc.name || '无' }}</button>
-              </div>
-              <input v-model="form.subclass_name" class="cs-input" placeholder="或输入自定义副职业，如：草药师、铸剑学徒" />
-            </div>
-            <label class="cs-field">
-              <span>外貌与衣着特征（选填）</span>
-              <textarea v-model="form.appearance" rows="3" class="cs-input cs-textarea" placeholder="例：黑色短发，左臂缠着暗红布带，常穿一件洗旧的深灰风衣…"></textarea>
-            </label>
-          </div>
-        </div>
-
-        <!-- STEP 2: Class & 6 Stats -->
-        <div v-else-if="step === 2" class="cs-stack">
-          <div class="dnf-card">
-            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><Swords />职业谱系与转职（支持自由自创）</span></div>
-            <div class="cs-chips" style="margin-bottom:8px">
-              <button v-for="(lin, i) in JOB_LINEAGES" :key="lin.lineage" type="button" class="cs-chip" :class="{ on: form.lineageIdx === i }" @click="selectLineage(i)">{{ lin.lineage }}</button>
-            </div>
-            <div class="cs-chips" style="margin-bottom:10px">
-              <button v-for="j in currentLineage.jobs" :key="j.id" type="button" class="cs-chip sub" :class="{ on: form.class_name === j.name }" @click="selectJob(j)">{{ j.name }}</button>
-            </div>
-            <label class="cs-field">
-              <span>自定义职业 / 流派名（直接改写即可覆盖预设）</span>
-              <input v-model="form.class_name" class="cs-input" placeholder="可自由填写任意职业或自创流派名" />
-            </label>
-          </div>
-
-          <div class="dnf-card">
-            <div class="dnf-card-hd">
-              <span class="dnf-card-hd-title"><Sparkles />起始等级与六维（无上限，全可手动微调）</span>
-              <button type="button" class="dnf-back-btn" @click="recalcStats"><RefreshCw style="width:12px;height:12px" />按公式重算</button>
-            </div>
-            <div class="cs-grid-3" style="margin-bottom:10px">
-              <div class="cs-field">
-                <span>起始等级（1–110）</span>
-                <div class="cs-inline">
-                  <button v-for="lvOpt in [1, 15, 50, 75]" :key="lvOpt" type="button" class="cs-chip" :class="{ on: form.level === lvOpt }" @click="form.level = lvOpt; recalcStats()">Lv.{{ lvOpt }}</button>
-                  <input v-model.number="form.level" type="number" min="1" max="110" class="cs-input" style="width:68px" @change="recalcStats" />
-                </div>
-              </div>
-              <div class="cs-field">
-                <span>属性成长偏向</span>
-                <div class="cs-inline">
-                  <button v-for="[bk, bl] in [['phys','物理'],['magic','魔法'],['support','辅助'],['balanced','均衡']]" :key="bk" type="button" class="cs-chip" :class="{ on: form.bias === bk }" @click="form.bias = bk; recalcStats()">{{ bl }}</button>
-                </div>
-              </div>
-              <label class="cs-field">
-                <span>初始金币（Z）</span>
-                <input v-model.number="form.gold" type="number" min="0" class="cs-input" />
+            <div class="cs-pair">
+              <label class="cs-f">
+                <span>姓名</span>
+                <input v-model="form.name" class="cs-in" placeholder="角色名" />
+              </label>
+              <label class="cs-f" style="max-width:92px">
+                <span>年龄</span>
+                <input v-model.number="form.age" type="number" min="1" max="999" class="cs-in" />
               </label>
             </div>
 
-            <div class="dnf-stats-grid" style="margin-bottom:10px">
-              <label class="cs-stat-edit"><span>力量</span><input v-model.number="form.stat_str" type="number" min="1" /></label>
-              <label class="cs-stat-edit"><span>智力</span><input v-model.number="form.stat_int" type="number" min="1" /></label>
-              <label class="cs-stat-edit"><span>体力</span><input v-model.number="form.stat_vit" type="number" min="1" @change="syncHpMpFromStats" /></label>
-              <label class="cs-stat-edit"><span>精神</span><input v-model.number="form.stat_spr" type="number" min="1" @change="syncHpMpFromStats" /></label>
-              <label class="cs-stat-edit"><span>敏捷</span><input v-model.number="form.stat_agi" type="number" min="1" /></label>
-              <label class="cs-stat-edit"><span>幸运</span><input v-model.number="form.stat_luk" type="number" min="1" /></label>
+            <div class="cs-pair">
+              <label class="cs-f">
+                <span>性别</span>
+                <select v-model="form.genderPreset" class="cs-in">
+                  <option value="男">男</option>
+                  <option value="女">女</option>
+                  <option value="__custom__">自定义…</option>
+                </select>
+              </label>
+              <label v-if="form.genderPreset === '__custom__'" class="cs-f">
+                <span>输入性别</span>
+                <input v-model="form.genderCustom" class="cs-in" placeholder="如：中性/不详" />
+              </label>
+              <label v-else class="cs-f">
+                <span>副职业</span>
+                <select v-model="form.subclassPreset" class="cs-in">
+                  <option v-for="sc in SUBCLASS_PRESETS" :key="sc.id" :value="sc.id">{{ sc.name || '无副职业' }}</option>
+                  <option value="__custom__">自定义副职业…</option>
+                </select>
+              </label>
             </div>
 
-            <div class="cs-grid-2">
-              <label class="cs-stat-edit"><span>HP 上限</span><input v-model.number="form.max_hp" type="number" min="50" /></label>
-              <label class="cs-stat-edit"><span>MP 上限</span><input v-model.number="form.max_mp" type="number" min="20" /></label>
+            <div v-if="form.genderPreset === '__custom__' || form.subclassPreset === '__custom__'" class="cs-pair">
+              <label v-if="form.genderPreset === '__custom__'" class="cs-f">
+                <span>副职业</span>
+                <select v-model="form.subclassPreset" class="cs-in">
+                  <option v-for="sc in SUBCLASS_PRESETS" :key="sc.id" :value="sc.id">{{ sc.name || '无副职业' }}</option>
+                  <option value="__custom__">自定义副职业…</option>
+                </select>
+              </label>
+              <label v-if="form.subclassPreset === '__custom__'" class="cs-f">
+                <span>自定副职业名</span>
+                <input v-model="form.subclassCustom" class="cs-in" placeholder="如：草药师、铸剑学徒" />
+              </label>
+            </div>
+
+            <div class="cs-pair">
+              <label class="cs-f">
+                <span>出身身份（下拉选择）</span>
+                <select v-model="form.originPreset" class="cs-in">
+                  <option v-for="o in ORIGIN_PRESETS" :key="o" :value="o">{{ o }}</option>
+                  <option value="__custom__">自定义出身身份…</option>
+                </select>
+              </label>
+              <label v-if="form.originPreset === '__custom__'" class="cs-f">
+                <span>填写自定义身份</span>
+                <input v-model="form.originCustom" class="cs-in" placeholder="如：没落公国贵族" />
+              </label>
+            </div>
+
+            <label class="cs-f">
+              <span>外貌与衣着特征（选填）</span>
+              <textarea v-model="form.appearance" rows="2" class="cs-in cs-ta" placeholder="例：黑色短发，左臂缠暗红布带，旧灰风衣…"></textarea>
+            </label>
+          </div>
+
+          <!-- Right: Class & 6 Stats Card -->
+          <div class="dnf-card cs-col-stack">
+            <div class="dnf-card-hd">
+              <span class="dnf-card-hd-title"><Swords />职业与六维</span>
+              <button type="button" class="cs-mini-btn" @click="recalcStats"><RefreshCw style="width:11px;height:11px" />重算公式</button>
+            </div>
+
+            <div class="cs-pair">
+              <label class="cs-f">
+                <span>职业谱系</span>
+                <select v-model.number="form.lineageIdx" class="cs-in" @change="onLineageChange">
+                  <option v-for="(lin, i) in JOB_LINEAGES" :key="lin.lineage" :value="i">{{ lin.lineage }}</option>
+                </select>
+              </label>
+              <label class="cs-f">
+                <span>转职 / 预设</span>
+                <select v-model="form.jobPreset" class="cs-in" @change="onJobChange">
+                  <option v-for="j in currentLineage.jobs" :key="j.id" :value="j.id">{{ j.name }}</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="cs-pair">
+              <label class="cs-f">
+                <span>自创职业名（留空用上方预设）</span>
+                <input v-model="form.customClassName" class="cs-in" placeholder="例：流浪太刀客" />
+              </label>
+              <label class="cs-f" style="max-width:110px">
+                <span>成长偏向</span>
+                <select v-model="form.bias" class="cs-in" @change="recalcStats">
+                  <option value="phys">物理近战</option>
+                  <option value="magic">魔法输出</option>
+                  <option value="support">辅助防御</option>
+                  <option value="balanced">均衡成长</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="cs-triple">
+              <label class="cs-f">
+                <span>起始等级</span>
+                <input v-model.number="form.level" type="number" min="1" max="110" class="cs-in" @change="recalcStats" />
+              </label>
+              <label class="cs-f">
+                <span>初始金币 (Z)</span>
+                <input v-model.number="form.gold" type="number" min="0" class="cs-in" />
+              </label>
+              <div class="cs-f">
+                <span>快速档位</span>
+                <div class="cs-lv-pills">
+                  <button type="button" class="cs-pill" :class="{ on: form.level === 1 }" @click="form.level = 1; recalcStats()">1</button>
+                  <button type="button" class="cs-pill" :class="{ on: form.level === 15 }" @click="form.level = 15; recalcStats()">15</button>
+                  <button type="button" class="cs-pill" :class="{ on: form.level === 50 }" @click="form.level = 50; recalcStats()">50</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="cs-stat-grid">
+              <label class="cs-st"><span>力量</span><input v-model.number="form.stat_str" type="number" min="1" /></label>
+              <label class="cs-st"><span>智力</span><input v-model.number="form.stat_int" type="number" min="1" /></label>
+              <label class="cs-st"><span>体力</span><input v-model.number="form.stat_vit" type="number" min="1" @change="syncHpMpFromStats" /></label>
+              <label class="cs-st"><span>精神</span><input v-model.number="form.stat_spr" type="number" min="1" @change="syncHpMpFromStats" /></label>
+              <label class="cs-st"><span>敏捷</span><input v-model.number="form.stat_agi" type="number" min="1" /></label>
+              <label class="cs-st"><span>幸运</span><input v-model.number="form.stat_luk" type="number" min="1" /></label>
+            </div>
+
+            <div class="cs-pair">
+              <label class="cs-st"><span>HP 上限</span><input v-model.number="form.max_hp" type="number" min="50" style="width:74px" /></label>
+              <label class="cs-st"><span>MP 上限</span><input v-model.number="form.max_mp" type="number" min="20" style="width:74px" /></label>
             </div>
           </div>
         </div>
 
-        <!-- STEP 3: Native Armory, Supplies, Skills & Conditions -->
-        <div v-else-if="step === 3" class="cs-stack">
-          <div class="dnf-card">
+        <!-- TAB 2: Native Armory, Supplies, Skills & Conditions (Balanced 2-Column) -->
+        <div v-else-if="tab === 'gear'" class="cs-2col">
+          <!-- Left: Native Equipment & Supplies -->
+          <div class="dnf-card cs-col-stack">
             <div class="dnf-card-hd">
-              <span class="dnf-card-hd-title"><Swords />随身主兵（DNF 原生库点选，下方可自由改写）</span>
-              <label class="cs-chk"><input type="checkbox" v-model="form.hasWeapon" />佩带主兵</label>
+              <span class="dnf-card-hd-title"><Swords />原生兵器与护甲</span>
+              <div style="display:flex;gap:10px">
+                <label class="cs-chk"><input type="checkbox" v-model="form.hasWeapon" />佩兵</label>
+                <label class="cs-chk"><input type="checkbox" v-model="form.hasArmor" />穿甲</label>
+              </div>
             </div>
-            <template v-if="form.hasWeapon">
-              <div class="cs-chips" style="margin-bottom:8px">
-                <button v-for="w in NATIVE_WEAPONS" :key="w.id" type="button" class="cs-chip" :class="{ on: form.weapon.name === w.name }" @click="pickWeapon(w)">{{ w.name }}</button>
+
+            <div v-if="form.hasWeapon" class="cs-subbox">
+              <div class="cs-pair">
+                <label class="cs-f">
+                  <span>主兵（DNF 原生库）</span>
+                  <select v-model="form.weaponPresetId" class="cs-in" @change="onWeaponPresetChange">
+                    <option v-for="w in NATIVE_WEAPONS" :key="w.id" :value="w.id">{{ w.name }}（{{ w.rarity }}）</option>
+                    <option value="__custom__">自定义兵器…</option>
+                  </select>
+                </label>
+                <label class="cs-f">
+                  <span>兵器名（可改写）</span>
+                  <input v-model="form.weapon.name" class="cs-in" placeholder="输入兵器名" />
+                </label>
               </div>
-              <div class="cs-grid-3" style="margin-bottom:6px">
-                <input v-model="form.weapon.name" class="cs-input" placeholder="自定义兵器名" />
-                <select v-model="form.weapon.rarity" class="cs-input"><option v-for="r in RARITIES" :key="r" :value="r">品质：{{ r }}</option></select>
-                <select v-model="form.weapon.condition" class="cs-input"><option v-for="c in CONDITIONS_OPT" :key="c" :value="c">状况：{{ c }}</option></select>
+              <div class="cs-pair">
+                <label class="cs-f">
+                  <span>品质</span>
+                  <select v-model="form.weapon.rarity" class="cs-in"><option v-for="r in RARITIES" :key="r" :value="r">{{ r }}</option></select>
+                </label>
+                <label class="cs-f">
+                  <span>损耗</span>
+                  <select v-model="form.weapon.condition" class="cs-in"><option v-for="c in CONDITIONS_OPT" :key="c" :value="c">{{ c }}</option></select>
+                </label>
               </div>
-              <input v-model="form.weapon.desc" class="cs-input" placeholder="自定义兵器来历与手感简介" />
-            </template>
+              <input v-model="form.weapon.desc" class="cs-in" placeholder="兵器手感与来历简介" />
+            </div>
+
+            <div v-if="form.hasArmor" class="cs-subbox">
+              <div class="cs-pair">
+                <label class="cs-f">
+                  <span>护甲（DNF 原生库）</span>
+                  <select v-model="form.armorPresetId" class="cs-in" @change="onArmorPresetChange">
+                    <option v-for="a in NATIVE_ARMORS" :key="a.id" :value="a.id">{{ a.name }}（{{ a.rarity }}）</option>
+                    <option value="__custom__">自定义护甲…</option>
+                  </select>
+                </label>
+                <label class="cs-f">
+                  <span>护甲名（可改写）</span>
+                  <input v-model="form.armor.name" class="cs-in" placeholder="输入护甲名" />
+                </label>
+              </div>
+              <div class="cs-pair">
+                <label class="cs-f">
+                  <span>品质</span>
+                  <select v-model="form.armor.rarity" class="cs-in"><option v-for="r in RARITIES" :key="r" :value="r">{{ r }}</option></select>
+                </label>
+                <label class="cs-f">
+                  <span>损耗</span>
+                  <select v-model="form.armor.condition" class="cs-in"><option v-for="c in CONDITIONS_OPT" :key="c" :value="c">{{ c }}</option></select>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <div style="font-size:11px;color:var(--dim);margin-bottom:6px">随身药剂与补给（点击勾选）</div>
+              <div class="cs-chips">
+                <button v-for="sp in NATIVE_SUPPLIES" :key="sp.id" type="button" class="cs-chip" :class="{ on: form.selectedSupplies.includes(sp.id) }" @click="toggleSupply(sp.id)">
+                  {{ sp.name }} ×{{ sp.qty }}
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div class="dnf-card">
+          <!-- Right: Skills & Conditions with Collapsible Custom Accordions -->
+          <div class="dnf-card cs-col-stack">
             <div class="dnf-card-hd">
-              <span class="dnf-card-hd-title"><Shield />随身护甲（DNF 原生库点选，可自由改写）</span>
-              <label class="cs-chk"><input type="checkbox" v-model="form.hasArmor" />穿戴护甲</label>
-            </div>
-            <template v-if="form.hasArmor">
-              <div class="cs-chips" style="margin-bottom:8px">
-                <button v-for="a in NATIVE_ARMORS" :key="a.id" type="button" class="cs-chip" :class="{ on: form.armor.name === a.name }" @click="pickArmor(a)">{{ a.name }}</button>
-              </div>
-              <div class="cs-grid-3" style="margin-bottom:6px">
-                <input v-model="form.armor.name" class="cs-input" placeholder="自定义护甲名" />
-                <select v-model="form.armor.rarity" class="cs-input"><option v-for="r in RARITIES" :key="r" :value="r">品质：{{ r }}</option></select>
-                <select v-model="form.armor.condition" class="cs-input"><option v-for="c in CONDITIONS_OPT" :key="c" :value="c">状况：{{ c }}</option></select>
-              </div>
-              <input v-model="form.armor.desc" class="cs-input" placeholder="自定义护甲简介" />
-            </template>
-          </div>
-
-          <div class="dnf-card">
-            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><Backpack />随身原生药剂与补给（多选）</span></div>
-            <div class="cs-chips">
-              <button v-for="sp in NATIVE_SUPPLIES" :key="sp.id" type="button" class="cs-chip" :class="{ on: form.selectedSupplies.includes(sp.id) }" @click="toggleSupply(sp.id)">
-                {{ sp.name }} ×{{ sp.qty }}
+              <span class="dnf-card-hd-title"><Sparkles />初始技艺（{{ form.skills.length }}/4）</span>
+              <button type="button" class="cs-mini-btn" @click="showCustomSkillBox = !showCustomSkillBox">
+                <ChevronDown v-if="showCustomSkillBox" style="width:12px;height:12px" />
+                <ChevronRight v-else style="width:12px;height:12px" />自创招式
               </button>
             </div>
-          </div>
 
-          <div class="dnf-card">
-            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><Sparkles />初始掌握技艺（最多 4 项，支持自创）</span></div>
-            <div class="cs-chips" style="margin-bottom:8px">
-              <button v-for="sk in currentLineage.skills" :key="sk.name" type="button" class="cs-chip sub" @click="addPresetSkill(sk)">+ {{ sk.name }}</button>
+            <div class="cs-pair">
+              <select v-model="form.skillPickIdx" class="cs-in" @change="addPickedSkill">
+                <option value="">＋ 从当前谱系原生招式中添加…</option>
+                <option v-for="(sk, idx) in currentLineage.skills" :key="sk.name" :value="idx">{{ sk.name }}〔{{ sk.mastery }}〕</option>
+              </select>
             </div>
-            <div v-if="form.skills.length" class="cs-mini-list" style="margin-bottom:8px">
+
+            <div v-if="showCustomSkillBox" class="cs-subbox">
+              <div class="cs-pair">
+                <input v-model="form.newSkill.name" class="cs-in" placeholder="自创招式名" />
+                <select v-model="form.newSkill.mastery" class="cs-in" style="max-width:100px">
+                  <option v-for="m in MASTERIES" :key="m" :value="m">{{ m }}</option>
+                </select>
+              </div>
+              <div class="cs-pair">
+                <input v-model="form.newSkill.note" class="cs-in" placeholder="效果与真实代价" />
+                <button type="button" class="dnf-story-apply" style="height:30px;padding:0 10px" @click="addCustomSkill"><Plus style="width:13px;height:13px" /></button>
+              </div>
+            </div>
+
+            <div v-if="form.skills.length" class="cs-mini-list">
               <div v-for="(sk, i) in form.skills" :key="i" class="cs-mini-row">
-                <div><b>{{ sk.name }}</b> <span class="dnf-tag">{{ sk.mastery }}</span> <small style="color:var(--dim)">{{ sk.note }}</small></div>
+                <div style="min-width:0"><b>{{ sk.name }}</b> <span class="dnf-tag">{{ sk.mastery }}</span> <span style="color:var(--dim);font-size:11px">{{ sk.note }}</span></div>
                 <button type="button" class="cs-rm-btn" @click="removeSkill(i)"><Trash2 style="width:13px;height:13px" /></button>
               </div>
             </div>
-            <div class="cs-grid-3">
-              <input v-model="form.newSkill.name" class="cs-input" placeholder="自定义招式名" />
-              <select v-model="form.newSkill.mastery" class="cs-input"><option v-for="m in MASTERIES" :key="m" :value="m">境界：{{ m }}</option></select>
-              <div class="cs-inline">
-                <input v-model="form.newSkill.note" class="cs-input" style="flex:1" placeholder="效果与代价" />
-                <button type="button" class="dnf-back-btn" @click="addCustomSkill"><Plus style="width:13px;height:13px" /></button>
-              </div>
-            </div>
-          </div>
 
-          <div class="dnf-card">
-            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><BookOpen />初始身心状态（选填，不选则身心如常）</span></div>
-            <div class="cs-chips" style="margin-bottom:8px">
-              <button v-for="c in CONDITION_PRESETS" :key="c.name" type="button" class="cs-chip" :class="{ on: form.conditions.some(x => x.name === c.name) }" @click="togglePresetCondition(c)">{{ c.kind }} · {{ c.name }}</button>
+            <div class="dnf-card-hd" style="margin-top:6px;padding-top:8px;border-top:1px dashed var(--border)">
+              <span class="dnf-card-hd-title"><Shield />初始身心状态（选填）</span>
+              <button type="button" class="cs-mini-btn" @click="showCustomCondBox = !showCustomCondBox">
+                <ChevronDown v-if="showCustomCondBox" style="width:12px;height:12px" />
+                <ChevronRight v-else style="width:12px;height:12px" />自定状态
+              </button>
             </div>
-            <div class="cs-grid-3">
-              <input v-model="form.newCond.name" class="cs-input" placeholder="自定义状态名" />
-              <select v-model="form.newCond.kind" class="cs-input"><option value="伤势">伤势</option><option value="异常">异常</option><option value="增益">增益</option></select>
-              <div class="cs-inline">
-                <input v-model="form.newCond.note" class="cs-input" style="flex:1" placeholder="具体体感与限制" />
-                <button type="button" class="dnf-back-btn" @click="addCustomCondition"><Plus style="width:13px;height:13px" /></button>
+
+            <div class="cs-chips">
+              <button v-for="c in CONDITION_PRESETS" :key="c.name" type="button" class="cs-chip" :class="{ on: form.conditions.some(x => x.name === c.name) }" @click="togglePresetCondition(c)">{{ c.kind }}·{{ c.name }}</button>
+            </div>
+
+            <div v-if="showCustomCondBox" class="cs-subbox">
+              <div class="cs-pair">
+                <input v-model="form.newCond.name" class="cs-in" placeholder="状态名" />
+                <select v-model="form.newCond.kind" class="cs-in" style="max-width:86px"><option value="伤势">伤势</option><option value="异常">异常</option><option value="增益">增益</option></select>
+              </div>
+              <div class="cs-pair">
+                <input v-model="form.newCond.note" class="cs-in" placeholder="具体体感与行动限制" />
+                <button type="button" class="dnf-story-apply" style="height:30px;padding:0 10px" @click="addCustomCondition"><Plus style="width:13px;height:13px" /></button>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- STEP 4: Destination, Plot & Launch -->
-        <div v-else class="cs-stack">
-          <div class="dnf-card">
-            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><MapPin />启程落脚点（点选或自由填写）</span></div>
-            <div class="cs-chips" style="margin-bottom:8px">
-              <button v-for="r in REGION_PRESETS" :key="r.id" type="button" class="cs-chip" :class="{ on: form.location_name === r.name }" @click="pickRegion(r)">{{ r.name }}</button>
-            </div>
-            <div class="cs-grid-2">
-              <label class="cs-field"><span>落脚地点</span><input v-model="form.location_name" class="cs-input" placeholder="可输入任意阿拉德/天界/魔界地点" /></label>
-              <label class="cs-field"><span>初始天气</span><input v-model="form.weather" class="cs-input" placeholder="晴 / 薄雾 / 阴雨 / 飘雪" /></label>
-            </div>
-          </div>
+        <!-- TAB 3: Destination, Plot & Final Contract -->
+        <div v-else class="cs-2col">
+          <div class="dnf-card cs-col-stack">
+            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><MapPin />落脚点与主线设置</span></div>
 
-          <div class="dnf-card">
-            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><BookOpen />主线剧情模式（自动同步世界书）</span></div>
-            <div class="dnf-story-ctrl-group">
-              <label class="dnf-switch-wrap">
+            <div class="cs-pair">
+              <label class="cs-f">
+                <span>启程地点</span>
+                <select v-model="form.regionPresetId" class="cs-in">
+                  <option v-for="r in REGION_PRESETS" :key="r.id" :value="r.id">{{ r.name }}</option>
+                  <option value="__custom__">自定义地点…</option>
+                </select>
+              </label>
+              <label v-if="form.regionPresetId === '__custom__'" class="cs-f">
+                <span>输入地点名</span>
+                <input v-model="form.customRegionName" class="cs-in" placeholder="如：艾尔文防线旧址" />
+              </label>
+              <label v-else class="cs-f" style="max-width:110px">
+                <span>初始天气</span>
+                <input v-model="form.weather" class="cs-in" placeholder="晴 / 薄雾" />
+              </label>
+            </div>
+
+            <div class="cs-subbox">
+              <label class="dnf-switch-wrap" style="margin-bottom:8px">
                 <input type="checkbox" v-model="form.plotEnabled" />
                 <span class="dnf-switch-track"></span>
-                <span>{{ form.plotEnabled ? '开启主线剧情' : '暂停主线（纯自由探索，关闭剧情世界书）' }}</span>
+                <span>{{ form.plotEnabled ? '主线剧情：开启（自动激活对应幕次）' : '主线剧情：暂停（纯自由探索）' }}</span>
               </label>
-              <select v-model="form.chapter_id" class="dnf-story-select" :disabled="!form.plotEnabled">
+              <select v-model="form.chapter_id" class="cs-in" :disabled="!form.plotEnabled">
                 <option v-for="opt in STORY_OPTIONS" :key="opt.chapter" :value="opt.chapter">{{ opt.label }}</option>
               </select>
             </div>
-          </div>
 
-          <div class="dnf-card">
-            <label class="cs-field">
-              <span>开局情境 / 个人背景补充（自由撰写，选填）</span>
-              <textarea v-model="form.openingNote" rows="3" class="cs-input cs-textarea" placeholder="例：昨晚刚从坍塌的赫顿玛尔西街逃出，怀里揣着半封未寄出的家书，准备去银色村庄打听线索…"></textarea>
+            <label class="cs-f">
+              <span>开局情境补充（自由撰写，选填）</span>
+              <textarea v-model="form.openingNote" rows="3" class="cs-in cs-ta" placeholder="写几句你希望首回合怎么开场，留空则由 AI 按地点与人设自然展开…"></textarea>
             </label>
           </div>
 
-          <!-- Summary Card -->
-          <div class="dnf-card" style="background:var(--bg-slot)">
-            <div class="dnf-card-hd" style="margin-bottom:6px"><span class="dnf-card-hd-title"><Check />启程登记核对</span></div>
-            <div style="font-size:12px;color:var(--ink);line-height:1.7">
-              <b>{{ form.name }}</b>（{{ form.gender }} · {{ form.age }}岁 · {{ form.identity }}）｜
-              <b>{{ form.class_name }}</b><template v-if="form.subclass_name">（{{ form.subclass_name }}）</template> Lv.{{ form.level }}｜
-              HP {{ form.max_hp }} / MP {{ form.max_mp }}｜金币 {{ form.gold }} Z<br />
-              佩带：{{ [form.hasWeapon ? form.weapon.name : '', form.hasArmor ? form.armor.name : ''].filter(Boolean).join('、') || '无' }}｜
-              落脚：<b>{{ form.location_name }}</b>｜
-              主线：{{ form.plotEnabled ? (STAGES[CHAPTER_STAGE[form.chapter_id]] + ' · ' + CHAPTERS[form.chapter_id]) : '自由探索（已暂停）' }}
+          <div class="dnf-card cs-col-stack" style="background:var(--bg-slot)">
+            <div class="dnf-card-hd"><span class="dnf-card-hd-title"><Check />行会启程核对单</span></div>
+            <div class="dnf-kv-list">
+              <div class="dnf-kv"><span>冒险者</span><b>{{ form.name }}（{{ effectiveGender }} · {{ form.age }}岁）</b></div>
+              <div class="dnf-kv"><span>身份传承</span><b>{{ effectiveIdentity }} · {{ effectiveClass.name }}<template v-if="effectiveSubclass.name"> / {{ effectiveSubclass.name }}</template></b></div>
+              <div class="dnf-kv"><span>等级资产</span><b>Lv.{{ form.level }} · HP {{ form.max_hp }} / MP {{ form.max_mp }} · {{ form.gold }} Z</b></div>
+              <div class="dnf-kv"><span>随身佩带</span><b>{{ [form.hasWeapon ? form.weapon.name : '', form.hasArmor ? form.armor.name : ''].filter(Boolean).join('、') || '无' }}</b></div>
+              <div class="dnf-kv"><span>落脚主线</span><b>{{ effectiveRegion.name }} · {{ form.plotEnabled ? STAGES[CHAPTER_STAGE[form.chapter_id]] : '自由探索' }}</b></div>
             </div>
-          </div>
 
-          <div v-if="statusMsg" class="dnf-toast" :style="statusKind === 'err' ? 'border-color:#b5342c' : ''">{{ statusMsg }}</div>
+            <button type="button" class="dnf-story-apply" style="height:36px;width:100%;margin-top:6px" :disabled="submitting" @click="launchAdventure">
+              <Send style="width:14px;height:14px;vertical-align:-2px;margin-right:6px" />
+              {{ submitting ? '正在登记启程…' : '盖章启程 · 踏入阿拉德' }}
+            </button>
 
-          <div v-if="fallbackPrompt && statusMsg.includes('复制')" class="dnf-card">
-            <textarea readonly rows="4" class="cs-input cs-textarea" :value="fallbackPrompt" style="margin-bottom:6px"></textarea>
-            <button type="button" class="dnf-back-btn" @click="copyPrompt"><Copy style="width:13px;height:13px" />复制开局档案</button>
+            <div v-if="statusMsg" class="dnf-toast" style="margin-top:4px" :style="statusKind === 'err' ? 'border-color:#b5342c' : ''">{{ statusMsg }}</div>
+            <div v-if="fallbackPrompt && statusMsg.includes('复制')" style="display:flex;flex-direction:column;gap:6px">
+              <textarea readonly rows="3" class="cs-in cs-ta" :value="fallbackPrompt"></textarea>
+              <button type="button" class="dnf-back-btn" @click="copyPrompt"><Copy style="width:13px;height:13px" />复制开局档案</button>
+            </div>
           </div>
         </div>
 
-        <!-- Step Footer Controls -->
+        <!-- Compact Navigation Footer -->
         <div class="cs-footer">
-          <button v-if="step > 1" type="button" class="dnf-toggle-btn" @click="step--">上一步</button>
-          <span v-else></span>
-          <div style="display:flex;gap:8px">
-            <button v-if="step < 4" type="button" class="dnf-story-apply" @click="step++">下一步 →</button>
-            <button v-else type="button" class="dnf-story-apply" :disabled="submitting" @click="launchAdventure">
-              <Send style="width:13px;height:13px;vertical-align:-2px;margin-right:5px" />
-              {{ submitting ? '正在登记启程…' : '盖章启程 · 踏入阿拉德' }}
-            </button>
-          </div>
+          <button v-if="tab !== 'char'" type="button" class="dnf-toggle-btn" @click="tab = tab === 'launch' ? 'gear' : 'char'">← 上一页</button>
+          <span v-else style="font-size:11px;color:var(--faint)">也可直接点顶部页签自由跳转</span>
+          <button v-if="tab !== 'launch'" type="button" class="dnf-story-apply" @click="tab = tab === 'char' ? 'gear' : 'launch'">下一页 →</button>
         </div>
       </div>
     </div>
@@ -710,45 +861,77 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.cs-stack { display: flex; flex-direction: column; gap: 11px; }
-.cs-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.cs-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.cs-field { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--dim); min-width: 0; }
-.cs-input {
-  width: 100%; min-width: 0; height: 32px; padding: 0 9px; border-radius: 5px;
+.cs-2col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.cs-col-stack { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.cs-pair { display: flex; gap: 8px; align-items: flex-end; min-width: 0; }
+.cs-pair > * { flex: 1 1 0; min-width: 0; }
+.cs-triple { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.cs-f { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--dim); min-width: 0; }
+.cs-in {
+  width: 100%; min-width: 0; height: 30px; padding: 0 8px; border-radius: 5px;
   border: 1px solid var(--border-hi); background: var(--bg-slot); color: var(--ink);
   font-family: inherit; font-size: 12px;
 }
-.cs-textarea { height: auto; padding: 7px 9px; resize: vertical; line-height: 1.5; }
-.cs-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.cs-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cs-ta { height: auto; padding: 6px 8px; resize: vertical; line-height: 1.48; }
+.cs-subbox {
+  display: flex; flex-direction: column; gap: 7px; padding: 9px 10px;
+  border-radius: 6px; background: var(--bg-slot); border: 1px solid var(--border);
+}
+.cs-mini-btn {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 4px;
+  border: 1px solid var(--border); background: var(--bg-slot); color: var(--dim); font-size: 11px; cursor: pointer;
+}
+.cs-mini-btn:hover { border-color: var(--accent); color: var(--ink); }
+.cs-lv-pills { display: flex; gap: 4px; height: 30px; align-items: center; }
+.cs-pill {
+  flex: 1; height: 28px; border-radius: 4px; border: 1px solid var(--border);
+  background: var(--bg-slot); color: var(--dim); font: 700 11px/1 Georgia, serif; cursor: pointer;
+}
+.cs-pill.on { border-color: var(--accent); background: var(--accent); color: #fff; }
+.cs-stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.cs-st {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  padding: 5px 8px; border-radius: 5px; background: var(--bg-slot); border: 1px solid var(--border);
+  font-size: 11.5px; color: var(--dim);
+}
+.cs-st input {
+  width: 52px; text-align: right; border: 1px solid var(--border-hi); border-radius: 4px;
+  background: var(--bg-card); color: var(--ink); padding: 2px 5px; font: 700 12.5px/1.2 Georgia, serif;
+}
+.cs-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .cs-chip {
-  padding: 4px 10px; border-radius: 5px; border: 1px solid var(--border);
-  background: var(--bg-slot); color: var(--dim); font-size: 11.5px; cursor: pointer;
-  transition: all 0.14s;
+  padding: 3px 9px; border-radius: 5px; border: 1px solid var(--border);
+  background: var(--bg-slot); color: var(--dim); font-size: 11px; cursor: pointer; transition: all 0.14s;
 }
 .cs-chip:hover { border-color: var(--accent); color: var(--ink); }
 .cs-chip.on { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
-.cs-chip.sub.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-.cs-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--dim); cursor: pointer; }
-.cs-stat-edit {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  padding: 6px 9px; border-radius: 5px; background: var(--bg-slot); border: 1px solid var(--border);
-  font-size: 12px; color: var(--dim);
-}
-.cs-stat-edit input {
-  width: 68px; text-align: right; border: 1px solid var(--border-hi); border-radius: 4px;
-  background: var(--bg-card); color: var(--ink); padding: 2px 6px; font: 700 13px/1.2 Georgia, serif;
-}
+.cs-chk { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--dim); cursor: pointer; }
 .cs-mini-list { display: flex; flex-direction: column; gap: 5px; }
 .cs-mini-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 6px 9px; border-radius: 5px; background: var(--bg-slot); border: 1px solid var(--border); font-size: 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 5px 8px; border-radius: 5px; background: var(--bg-slot); border: 1px solid var(--border); font-size: 11.5px;
 }
-.cs-rm-btn { border: 0; background: transparent; color: var(--faint); cursor: pointer; padding: 2px 4px; }
+.cs-rm-btn { border: 0; background: transparent; color: var(--faint); cursor: pointer; }
 .cs-rm-btn:hover { color: #b5342c; }
-.cs-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
-@media (max-width: 680px) {
-  .cs-grid-2, .cs-grid-3 { grid-template-columns: 1fr; }
+.cs-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+/* Preset Openings Guide Accordion */
+.cs-guide-drawer { padding: 11px 16px; background: var(--bg-bar); border-bottom: 1px solid var(--border); }
+.cs-guide-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cs-guide-card {
+  display: flex; flex-direction: column; gap: 5px; padding: 9px 11px;
+  border-radius: 6px; background: var(--bg-card); border: 1px solid var(--border);
+}
+.cs-guide-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cs-jump-btn {
+  border: 0; background: transparent; color: var(--accent); font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.cs-jump-btn:hover { text-decoration: underline; }
+.cs-guide-title { font-size: 12.5px; color: var(--ink); }
+.cs-guide-desc { margin: 0; font-size: 11px; color: var(--dim); line-height: 1.48; }
+
+@media (max-width: 720px) {
+  .cs-2col, .cs-guide-grid { grid-template-columns: 1fr; }
+  .cs-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>
